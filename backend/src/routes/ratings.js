@@ -23,12 +23,32 @@ router.post('/', requireAuth, (req, res) => {
   }
 });
 
+// PATCH /api/ratings/:id/reply { reply } -> ratee replies to a received review
+router.patch('/:id/reply', requireAuth, (req, res) => {
+  const review = db.prepare('SELECT * FROM ratings WHERE id = ?').get(req.params.id);
+  if (!review) return res.status(404).json({ error: 'Review not found' });
+  if (review.ratee_id !== req.user.id) return res.status(403).json({ error: 'Only the reviewed student can reply' });
+  const { reply } = req.body || {};
+  if (typeof reply !== 'string' || !reply.trim()) return res.status(400).json({ error: 'Reply cannot be empty' });
+  if (reply.trim().length > 1000) return res.status(400).json({ error: 'Reply must be 1000 characters or fewer' });
+  db.prepare("UPDATE ratings SET reply = ?, replied_at = datetime('now') WHERE id = ?").run(reply.trim(), review.id);
+  res.json(db.prepare('SELECT * FROM ratings WHERE id = ?').get(review.id));
+});
+
 // GET /api/ratings/user/:id  -> average + list of reviews
 router.get('/user/:id', requireAuth, (req, res) => {
   const stats = db.prepare('SELECT COUNT(*) AS count, ROUND(AVG(score),2) AS average FROM ratings WHERE ratee_id = ?').get(req.params.id);
-  const reviews = db.prepare(`SELECT r.id, r.session_id, r.rater_id, r.score, r.comment, r.created_at, u.name AS rater_name
-                              FROM ratings r JOIN users u ON u.id = r.rater_id
-                              WHERE r.ratee_id = ? ORDER BY r.created_at DESC`).all(req.params.id);
+  const reviews = db.prepare(`
+    SELECT r.id, r.session_id, r.rater_id, r.ratee_id, r.score, r.comment, r.reply, r.replied_at, r.created_at,
+      u.name AS rater_name, s.name AS skill
+    FROM ratings r
+    JOIN users u ON u.id = r.rater_id
+    JOIN sessions se ON se.id = r.session_id
+    JOIN match_requests m ON m.id = se.match_id
+    JOIN skills s ON s.id = m.skill_id
+    WHERE r.ratee_id = ?
+    ORDER BY r.created_at DESC
+  `).all(req.params.id);
   res.json({ ...stats, reviews });
 });
 

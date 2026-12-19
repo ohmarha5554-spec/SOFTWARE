@@ -14,12 +14,41 @@ router.get('/', (req, res) => {
 // POST /api/skills  { name, category }  (admin)
 router.post('/', requireAuth, requireRole('admin'), (req, res) => {
   const { name, category } = req.body || {};
-  if (!name) return res.status(400).json({ error: 'name is required' });
+  if (!name || typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'name is required' });
+  const cleanCategory = typeof category === 'string' && category.trim() ? category.trim() : 'General';
   try {
-    const info = db.prepare('INSERT INTO skills (name, category) VALUES (?,?)').run(name.trim(), category || 'General');
+    const info = db.prepare('INSERT INTO skills (name, category) VALUES (?,?)').run(name.trim(), cleanCategory);
     res.status(201).json(db.prepare('SELECT * FROM skills WHERE id = ?').get(info.lastInsertRowid));
   } catch {
     res.status(409).json({ error: 'Skill already exists' });
+  }
+});
+
+// PATCH /api/skills/categories/rename { old_category, new_category } (admin)
+router.patch('/categories/rename', requireAuth, requireRole('admin'), (req, res) => {
+  const { old_category, new_category } = req.body || {};
+  if (typeof old_category !== 'string' || !old_category.trim() || typeof new_category !== 'string' || !new_category.trim()) {
+    return res.status(400).json({ error: 'old_category and new_category are required' });
+  }
+  const info = db.prepare('UPDATE skills SET category = ? WHERE category = ?').run(new_category.trim(), old_category.trim());
+  if (!info.changes) return res.status(404).json({ error: 'Category not found' });
+  res.json({ old_category: old_category.trim(), new_category: new_category.trim(), updated: info.changes });
+});
+
+// DELETE /api/skills/categories/:category (admin)
+router.delete('/categories/:category', requireAuth, requireRole('admin'), (req, res) => {
+  const category = String(req.params.category || '').trim();
+  if (!category) return res.status(400).json({ error: 'category is required' });
+  const existing = db.prepare('SELECT id FROM skills WHERE category = ?').all(category);
+  if (!existing.length) return res.status(404).json({ error: 'Category not found' });
+  try {
+    db.prepare('DELETE FROM skills WHERE category = ?').run(category);
+    res.status(204).end();
+  } catch (err) {
+    if (err && err.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
+      return res.status(409).json({ error: 'Cannot delete a category whose skills are used in active exchange requests' });
+    }
+    throw err;
   }
 });
 

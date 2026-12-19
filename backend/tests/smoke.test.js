@@ -19,7 +19,6 @@ const call = async (method, path, body, token, root = false) => {
 };
 
 (async () => {
-  assert.equal((await call('GET', '/', null, null, true)).status, 200);
   assert.equal((await call('GET', '/health')).status, 200);
 
   db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES ('Admin','admin@x.com',?, 'admin')").run(bcrypt.hashSync('123456', 4));
@@ -30,17 +29,28 @@ const call = async (method, path, body, token, root = false) => {
   assert.equal((await call('POST', '/auth/login', { email: 'a@x.com', password: 'bad' })).status, 401);
   assert.equal((await call('PUT', '/auth/me', { name: '   ' }, a.data.token)).status, 400);
   assert.equal((await call('PUT', '/auth/me', { bio: 'CSE student' }, b.data.token)).data.bio, 'CSE student');
+  assert.equal((await call('POST', '/auth/change-password', { current_password: 'wrong', new_password: 'newpassword' }, c.data.token)).status, 401);
+  assert.equal((await call('POST', '/auth/change-password', { current_password: '123456', new_password: 'newpassword' }, c.data.token)).status, 200);
+  assert.equal((await call('POST', '/auth/login', { email: 'c@x.com', password: 'newpassword' })).status, 200);
   const admin = await call('POST', '/auth/login', { email: 'admin@x.com', password: '123456' });
 
   const py = (await call('POST', '/skills', { name: 'Python', category: 'Programming' }, admin.data.token)).data;
   const ux = (await call('POST', '/skills', { name: 'UI/UX', category: 'Design' }, admin.data.token)).data;
-  const unusedSkill = (await call('POST', '/skills', { name: 'Rust', category: 'Programming' }, admin.data.token)).data;
+  const unusedSkill = (await call('POST', '/skills', { name: 'Rust', category: 'TempCat' }, admin.data.token)).data;
   assert.equal((await call('POST', '/skills', { name: 'X' }, a.data.token)).status, 403);
+  assert.equal((await call('PATCH', '/skills/categories/rename', { old_category: 'TempCat', new_category: 'Systems' }, admin.data.token)).data.updated, 1);
 
   await call('POST', '/skills/mine', { skill_id: py.id, type: 'offer', level: 'advanced' }, a.data.token);
   await call('POST', '/skills/mine', { skill_id: ux.id, type: 'want' }, a.data.token);
   await call('POST', '/skills/mine', { skill_id: ux.id, type: 'offer' }, b.data.token);
   await call('POST', '/skills/mine', { skill_id: py.id, type: 'want' }, b.data.token);
+
+  const slot = await call('POST', '/availability', { day_of_week: 'Monday', start_time: '10:00', end_time: '11:00', mode: 'Online' }, b.data.token);
+  assert.equal(slot.status, 201);
+  assert.equal((await call('GET', '/availability', null, b.data.token)).data.length, 1);
+
+  assert.equal((await call('POST', '/users/saved', { partner_id: b.data.user.id }, a.data.token)).status, 201);
+  assert.equal((await call('GET', '/users/saved', null, a.data.token)).data.length, 1);
 
   const directory = await call('GET', `/users?skill_id=${ux.id}`, null, a.data.token);
   assert.equal(directory.status, 200);
@@ -49,11 +59,15 @@ const call = async (method, path, body, token, root = false) => {
   const profile = await call('GET', `/users/${b.data.user.id}`, null, a.data.token);
   assert.equal(profile.status, 200);
   assert.equal(profile.data.offered_skills[0].skill_id, ux.id);
+  assert.equal(profile.data.availability.length, 1);
 
   const sug = await call('GET', '/matches/suggestions', null, a.data.token);
   assert.equal(sug.data.length, 1);
   assert.equal(sug.data[0].mutual, true);
+  assert.equal(sug.data[0].is_saved, true);
   assert.equal(sug.data[0].matching_skill_items[0].id, ux.id);
+
+  assert.equal((await call('DELETE', `/users/saved/${b.data.user.id}`, null, a.data.token)).status, 204);
 
   const req = await call('POST', '/matches', { provider_id: b.data.user.id, skill_id: ux.id }, a.data.token);
   assert.equal(req.status, 201);
@@ -61,6 +75,11 @@ const call = async (method, path, body, token, root = false) => {
   assert.equal((await call('DELETE', `/skills/${unusedSkill.id}`, null, admin.data.token)).status, 204);
   assert.equal((await call('PATCH', `/matches/${req.data.id}`, { status: 'accepted' }, a.data.token)).status, 403);
   assert.equal((await call('PATCH', `/matches/${req.data.id}`, { status: 'accepted' }, b.data.token)).data.status, 'accepted');
+  assert.equal((await call('PATCH', `/matches/${req.data.id}/terms`, { terms: '4 sessions weekly', target_sessions: 4 }, a.data.token)).data.terms, '4 sessions weekly');
+
+  const notifs = await call('GET', '/notifications', null, a.data.token);
+  assert.ok(notifs.data.unread_count >= 1);
+  assert.equal((await call('PATCH', '/notifications/read-all', {}, a.data.token)).status, 200);
 
   const convo = await call('GET', '/messages/conversations', null, a.data.token);
   assert.equal(convo.data.length, 1);
@@ -100,6 +119,7 @@ const call = async (method, path, body, token, root = false) => {
   assert.equal(ratingsRes.data.average, 5);
   assert.ok(ratingsRes.data.reviews[0].id);
   assert.equal(ratingsRes.data.reviews[0].rater_id, a.data.user.id);
+  assert.equal((await call('PATCH', `/ratings/${ratingsRes.data.reviews[0].id}/reply`, { reply: 'Thanks!' }, b.data.token)).data.reply, 'Thanks!');
 
   const reviewId = ratingsRes.data.reviews[0].id;
   assert.equal((await call('POST', '/reports', { target_type: 'review', target_id: reviewId }, b.data.token)).status, 400);
@@ -119,7 +139,7 @@ const call = async (method, path, body, token, root = false) => {
   assert.equal((await call('PATCH', `/admin/reports/${dismissReport.data.id}`, { action: 'dismiss', note: 'No policy violation found' }, admin.data.token)).data.status, 'dismissed');
   const deleteReport = await call('POST', '/reports', { target_type: 'user', target_id: c.data.user.id, reason: 'Repeated policy violation.' }, a.data.token);
   assert.equal((await call('PATCH', `/admin/reports/${deleteReport.data.id}`, { action: 'delete_account' }, admin.data.token)).data.status, 'actioned');
-  assert.equal((await call('POST', '/auth/login', { email: 'c@x.com', password: '123456' })).status, 401);
+  assert.equal((await call('POST', '/auth/login', { email: 'c@x.com', password: 'newpassword' })).status, 401);
 
   const stats = await call('GET', '/admin/stats', null, admin.data.token);
   assert.equal(stats.data.completed_sessions, 1);

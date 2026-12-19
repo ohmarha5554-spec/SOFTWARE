@@ -1,4 +1,4 @@
-// SQLite schema. New tables are created safely on existing databases as well.
+// SQLite schema. New tables and columns are created safely on existing databases as well.
 const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +14,9 @@ db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('student','admin')),
-  major TEXT, bio TEXT, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  major TEXT, bio TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS skills (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, category TEXT NOT NULL DEFAULT 'General'
@@ -24,10 +26,33 @@ CREATE TABLE IF NOT EXISTS user_skills (
   skill_id INTEGER NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
   type TEXT NOT NULL CHECK (type IN ('offer','want')), level TEXT DEFAULT 'beginner', UNIQUE (user_id, skill_id, type)
 );
+CREATE TABLE IF NOT EXISTS availability_slots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day_of_week TEXT NOT NULL CHECK (day_of_week IN ('Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday')),
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'Online' CHECK (mode IN ('Online','On campus','Hybrid')),
+  status TEXT NOT NULL DEFAULT 'Open' CHECK (status IN ('Open','Booked')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_availability_user ON availability_slots(user_id);
+
+CREATE TABLE IF NOT EXISTS saved_partners (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  partner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (user_id, partner_id)
+);
+
 CREATE TABLE IF NOT EXISTS match_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT, requester_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   provider_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, skill_id INTEGER NOT NULL REFERENCES skills(id),
-  message TEXT, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','rejected','cancelled')),
+  message TEXT,
+  terms TEXT,
+  target_sessions INTEGER NOT NULL DEFAULT 4,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','rejected','cancelled')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -39,7 +64,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS ratings (
   id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
   rater_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, ratee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5), comment TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5), comment TEXT,
+  reply TEXT, replied_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (session_id, rater_id)
 );
 
@@ -91,6 +118,31 @@ CREATE TABLE IF NOT EXISTS learning_resources (
 );
 CREATE INDEX IF NOT EXISTS idx_learning_goals_match ON learning_goals(match_id);
 CREATE INDEX IF NOT EXISTS idx_learning_resources_match ON learning_resources(match_id);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL DEFAULT 'general' CHECK (type IN ('match','session','message','profile','moderation','general')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  link_tab TEXT,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read, created_at);
 `);
+
+function ensureColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('users', 'updated_at', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('match_requests', 'terms', 'TEXT');
+ensureColumn('match_requests', 'target_sessions', 'INTEGER NOT NULL DEFAULT 4');
+ensureColumn('ratings', 'reply', 'TEXT');
+ensureColumn('ratings', 'replied_at', 'TEXT');
 
 module.exports = db;
