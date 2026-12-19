@@ -19,6 +19,7 @@ export default function AuthScreen({ onAuthenticated }) {
   const [emailStatus, setEmailStatus] = useState({ configured: false, provider: null, require_verification: false });
   const [otpSent, setOtpSent] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
+  const [verificationToken, setVerificationToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [statusNotice, setStatusNotice] = useState('');
 
@@ -38,7 +39,8 @@ export default function AuthScreen({ onAuthenticated }) {
     setStatusNotice('');
     setOtpSent(false);
     setVerificationCode('');
-    if (nextMode === 'register' && email === 'omar@aiu.edu.eg') {
+    setVerificationToken('');
+    if ((nextMode === 'register' || nextMode === 'forgot') && email === 'omar@aiu.edu.eg') {
       setEmail('');
       setPassword('');
     } else if (nextMode === 'login' && !email) {
@@ -66,6 +68,7 @@ export default function AuthScreen({ onAuthenticated }) {
     try {
       const res = await api.sendVerification({ name: name.trim(), email: email.trim() });
       setOtpSent(true);
+      setVerificationToken(res.verification_token || '');
       setStatusNotice(res.message || `6-digit verification code sent to ${email.trim()}`);
     } catch (err) {
       setError(err.message || 'Failed to send verification code to Gmail.');
@@ -82,6 +85,7 @@ export default function AuthScreen({ onAuthenticated }) {
     try {
       const res = await api.forgotPassword({ email: email.trim() });
       setOtpSent(true);
+      setVerificationToken(res.verification_token || '');
       setStatusNotice(res.message || `Reset code sent to ${email.trim()}`);
     } catch (err) {
       setError(err.message || 'Failed to send password reset code.');
@@ -112,7 +116,9 @@ export default function AuthScreen({ onAuthenticated }) {
           email,
           password,
           major,
-          ...(emailStatus.require_verification || verificationCode ? { verification_code: verificationCode } : {}),
+          ...(emailStatus.require_verification || verificationCode
+            ? { verification_code: verificationCode, verification_token: verificationToken }
+            : {}),
         };
         const res = await api.register(payload);
         onAuthenticated(res.token, res.user);
@@ -127,12 +133,14 @@ export default function AuthScreen({ onAuthenticated }) {
         const res = await api.resetPasswordWithCode({
           email,
           verification_code: verificationCode,
+          verification_token: verificationToken,
           new_password: newPassword,
         });
         setMode('login');
         setPassword(newPassword);
         setOtpSent(false);
         setVerificationCode('');
+        setVerificationToken('');
         setNewPassword('');
         setStatusNotice(res.message || 'Password updated! Sign in with your new password.');
       }
@@ -241,7 +249,7 @@ export default function AuthScreen({ onAuthenticated }) {
               </p>
               <p className="highlight-text">
                 {emailStatus.configured
-                  ? 'A 6-digit code and a welcome notification will be delivered to your Gmail inbox.'
+                  ? 'Enter any Gmail or university email below — the 6-digit verification code and notifications will be sent directly to that inbox.'
                   : 'To send real emails to your Gmail inbox, add GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN (or GMAIL_USER + GMAIL_APP_PASSWORD) in backend/.env. You can still register directly in the SQLite database right now.'}
               </p>
             </div>
