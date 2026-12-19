@@ -7,6 +7,19 @@ const app = require('../src/app');
 const db = require('../src/db');
 const { setCustomSenderForTests } = require('../src/lib/mailer');
 
+// Keep smoke tests isolated from any real Gmail credentials in local .env
+for (const k of [
+  'GMAIL_CLIENT_ID',
+  'GMAIL_CLIENT_SECRET',
+  'GMAIL_REFRESH_TOKEN',
+  'GMAIL_SENDER_EMAIL',
+  'GMAIL_USER',
+  'GMAIL_APP_PASSWORD',
+  'REQUIRE_EMAIL_VERIFICATION',
+]) {
+  delete process.env[k];
+}
+
 const server = app.listen(0);
 const base = `http://localhost:${server.address().port}`;
 const api = `${base}/api`;
