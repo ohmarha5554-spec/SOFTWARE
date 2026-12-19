@@ -1,0 +1,94 @@
+# Student Skill Exchange Platform – Backend (CSE251 Bonus)
+
+Node.js + Express REST API with SQLite, JWT authentication, student/admin roles, moderation, messaging, and learning progress tracking.
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env
+# Set JWT_SECRET to a random string of at least 24 characters
+npm run seed
+npm start                 # http://localhost:3000
+npm test                  # end-to-end smoke tests using an in-memory database
+```
+
+Demo accounts (password `123456`): `admin@aiu.edu.eg`, `shahd@aiu.edu.eg`, `omar@aiu.edu.eg`, `ali@aiu.edu.eg`, `ahmed@aiu.edu.eg`, `moamen@aiu.edu.eg`, `mohannad@aiu.edu.eg`.
+
+## Project structure
+
+```text
+src/app.js             Express app and route mounting
+src/db.js              SQLite schema (including moderation, messages, learning tables)
+src/middleware/auth.js JWT authentication and role authorization
+src/routes/             auth, users, skills, matches, sessions, ratings, reports, messages, learning, admin
+src/seed.js             Demo accounts and skill catalog
+tests/smoke.test.js     End-to-end tests for main flows and added features
+```
+
+## API overview
+
+All protected endpoints require `Authorization: Bearer <token>`.
+
+| Method & path | Access | Purpose |
+|---|---|---|
+| GET `/`, `/api/health` | Public | API status and health check |
+| POST `/api/auth/register`, `/login` | Public | Register/login; returns token and user |
+| GET/PUT `/api/auth/me` | Signed-in user | View/update profile |
+| GET `/api/users?q=&skill_id=` | Signed-in user | Browse active students and their skills/ratings |
+| GET `/api/users/:id` | Signed-in user | View a student profile with offered/wanted skills and rating summary |
+| GET `/api/skills?q=&category=` | Public | Browse skill catalog |
+| POST/DELETE `/api/skills` | Admin | Manage skill catalog |
+| GET/POST/DELETE `/api/skills/mine` | Signed-in user | Manage offered/wanted skills |
+| GET `/api/matches/suggestions` | Signed-in user | Matching students (one result per student, with `matching_skill_items`) |
+| POST `/api/matches` | Signed-in user | Send exchange request |
+| GET `/api/matches?box=sent\|received\|all` | Signed-in user | List requests |
+| PATCH `/api/matches/:id` | Participants | Accept/reject/cancel requests |
+| POST `/api/sessions` | Participants | Schedule a session for an accepted match; prevents overlapping bookings |
+| GET/PATCH `/api/sessions` | Participants | List, reschedule, complete, or cancel sessions |
+| POST `/api/ratings` | Session participant | Rate partner after a completed session |
+| GET `/api/ratings/user/:id` | Signed-in user | View rating average and reviews (includes `id` and `rater_id`) |
+| POST `/api/reports` | Student | Report a student account or review; a reason is mandatory |
+| GET `/api/reports/mine` | Student | View reports submitted by the current student |
+| GET `/api/admin/reports?status=` | Admin | Review submitted reports |
+| PATCH `/api/admin/reports/:id` | Admin | `dismiss`, `suspend_account`, `delete_account`, or `delete_review` |
+| GET `/api/messages/conversations` | Signed-in user | List accepted-match conversations and unread counts |
+| GET `/api/messages/unread-count` | Signed-in user | Total unread messages |
+| GET/POST `/api/messages/:matchId` | Match participants | Read/send messages; opening a chat marks incoming messages as read |
+| GET `/api/learning/:matchId` | Match participants | View learning goals, resources, and progress summary |
+| POST `/api/learning/:matchId/goals` | Match participants | Add a learning goal |
+| PATCH/DELETE `/api/learning/goals/:id` | Match participants | Update goal title/description/status/notes or delete goal |
+| POST `/api/learning/:matchId/resources` | Match participants | Share an HTTP(S) learning resource |
+| DELETE `/api/learning/resources/:id` | Match participants | Delete a shared learning resource |
+| GET `/api/admin/stats`, `/users`, `/reports` | Admin | Dashboard, users, and moderation queue |
+| PATCH `/api/admin/users/:id` | Admin | Enable/disable a student account |
+
+## Moderation workflow (PM2)
+
+1. A student submits `POST /api/reports` with `target_type`, `target_id`, and a non-empty `reason`.
+2. Only an admin can list reports using `GET /api/admin/reports`.
+3. The admin resolves a pending report using `PATCH /api/admin/reports/:id` and one of the four actions: `dismiss`, `suspend_account`, `delete_account`, or `delete_review`.
+4. The report stores its status, reviewer, optional admin note, and review timestamp. A report can be resolved only once.
+
+Example request body:
+
+```json
+{ "target_type": "user", "target_id": 3, "reason": "Repeated inappropriate messages" }
+```
+
+## Messaging and learning progress
+
+Messaging is available only between the two participants of an accepted exchange. Chat history is ordered, unread counts are available, and opening a conversation marks incoming messages as read. Learning goals and shared resources are also restricted to accepted-exchange participants. Goal statuses are `not_started`, `in_progress`, and `completed`.
+
+## Integration notes
+
+- Frontend: use the returned token in the Authorization header. Display student/admin views based on `user.role`.
+- Database: tables are created automatically when the API starts; existing SQLite databases gain the new tables without deleting existing records.
+- Deployment: configure `PORT`, `JWT_SECRET`, `DB_FILE`, and `CORS_ORIGIN`. Use a persistent disk/database in deployment; ephemeral hosts may erase local SQLite files on restart.
+
+## Important implementation notes
+
+- `JWT_SECRET` is mandatory and must contain at least 24 characters; the insecure development fallback was removed.
+- Session collision detection checks interval overlap, not just identical start timestamps. Duration must be 15–480 minutes.
+- Match suggestions are grouped so a student appears once, with all matching skills listed.
+- This is a backend API: the frontend still needs to call these endpoints and present the corresponding screens.
