@@ -26,8 +26,11 @@ A full-stack peer-to-peer platform enabling university students to register skil
 ```text
 SOFTWARE/
 ├── .gitignore
-├── package.json             # Root scripts for installing, building, seeding, and running fullstack app
+├── package.json             # Root npm workspaces & scripts for building, seeding, and running fullstack app
+├── vercel.json              # Vercel build, static output, and /api rewrite configuration
 ├── README.md
+├── api/
+│   └── index.js             # Vercel Serverless entry wrapping backend/src/app.js
 ├── backend/                 # Node.js + Express + SQLite REST API
 │   ├── .env.example
 │   ├── package.json
@@ -114,6 +117,17 @@ npm run dev:frontend  # http://localhost:5173 (proxies /api -> 3000)
 npm test
 ```
 Runs the end-to-end smoke test suite (`backend/tests/smoke.test.js`) against an isolated in-memory SQLite database.
+
+---
+
+## Deploying to Vercel
+
+1. Import the GitHub repository in Vercel using the repository root (`.` — do not set Root Directory to `frontend` or `backend`).
+2. `vercel.json` automatically configures `npm install`, `npm run build`, `frontend/dist` output, and `/api/*` routing to `api/index.js`.
+3. Add the following Environment Variables in **Vercel Project Settings → Environment Variables**:
+   - `JWT_SECRET` (random string, 24+ characters)
+   - *(Optional for live Gmail OTP & notifications)* `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `REQUIRE_EMAIL_VERIFICATION=true`, `EMAIL_NOTIFICATIONS=true`
+4. Note: Serverless `/tmp/skill-exchange.db` resets on cold starts; for permanent cloud storage use a persistent-disk host (e.g. Render / Railway) or configure `DB_FILE` on a mounted volume.
 
 ---
 
