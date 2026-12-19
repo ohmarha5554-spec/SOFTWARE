@@ -1,9 +1,16 @@
 const nodemailer = require('nodemailer');
 
 let customSenderForTests = null;
+let cachedSmtpKey = null;
+let cachedSmtpTransporter = null;
+let cachedOAuthToken = { key: null, token: null, expiresAt: 0 };
 
 function setCustomSenderForTests(fn) {
   customSenderForTests = fn;
+}
+
+function isUsingTestSender() {
+  return Boolean(customSenderForTests);
 }
 
 function hasGmailApiConfig() {
@@ -86,6 +93,11 @@ function buildRawMimeMessage({ from, to, subject, text, html }) {
 }
 
 async function fetchGmailAccessToken() {
+  const key = `${process.env.GMAIL_CLIENT_ID}:${process.env.GMAIL_REFRESH_TOKEN}`;
+  if (cachedOAuthToken.key === key && cachedOAuthToken.token && Date.now() < cachedOAuthToken.expiresAt) {
+    return cachedOAuthToken.token;
+  }
+
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -100,6 +112,12 @@ async function fetchGmailAccessToken() {
   if (!res.ok || !data.access_token) {
     throw new Error(data.error_description || data.error || 'Failed to authenticate with Google OAuth2 for Gmail API');
   }
+  const ttlMs = Math.max(60, Number(data.expires_in) || 3500) * 1000;
+  cachedOAuthToken = {
+    key,
+    token: data.access_token,
+    expiresAt: Date.now() + ttlMs - 60000,
+  };
   return data.access_token;
 }
 
@@ -124,14 +142,38 @@ async function sendViaGmailApi({ to, subject, text, html }) {
   return { ok: true, provider: 'gmail_api', id: data.id };
 }
 
-async function sendViaGmailSmtp({ to, subject, text, html }) {
+function getGmailSmtpTransporter() {
+  const user = process.env.GMAIL_USER;
+  const pass = process.env.GMAIL_APP_PASSWORD;
+  const key = `${user}:${pass}`;
+  const isServerless = Boolean(process.env.VERCEL);
+
+  // Reuse an authenticated pooled TLS connection on persistent servers;
+  // avoid pooling across frozen serverless containers where idle sockets drop.
+  if (!isServerless && cachedSmtpTransporter && cachedSmtpKey === key) {
+    return cachedSmtpTransporter;
+  }
+
   const transporter = nodemailer.createTransport({
     service: 'gmail',
-    auth: {
-      user: process.env.GMAIL_USER,
-      pass: process.env.GMAIL_APP_PASSWORD,
-    },
+    pool: !isServerless,
+    maxConnections: 3,
+    family: 4,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+    auth: { user, pass },
   });
+
+  if (!isServerless) {
+    cachedSmtpKey = key;
+    cachedSmtpTransporter = transporter;
+  }
+  return transporter;
+}
+
+async function sendViaGmailSmtp({ to, subject, text, html }) {
+  const transporter = getGmailSmtpTransporter();
 
   const info = await transporter.sendMail({
     from: `SkillExchange <${process.env.GMAIL_USER}>`,
@@ -207,4 +249,5 @@ module.exports = {
   sendEmail,
   buildBrandedHtml,
   setCustomSenderForTests,
+  isUsingTestSender,
 };

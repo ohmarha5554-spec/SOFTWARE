@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const db = require('../db');
 
 let warnedMissingVercelSecret = false;
@@ -31,6 +32,26 @@ function verifyOtpToken(token) {
   return jwt.verify(token, secret());
 }
 
+/**
+ * Compute a sub-millisecond keyed HMAC digest for 6-digit OTPs so
+ * verification generation never stalls on synchronous bcrypt rounds.
+ */
+function hashOtpCode(code) {
+  const digest = crypto.createHmac('sha256', secret()).update(String(code)).digest('hex');
+  return `sha256:${digest}`;
+}
+
+function verifyOtpCode(code, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  if (storedHash.startsWith('sha256:')) {
+    const expected = hashOtpCode(code);
+    const a = Buffer.from(expected, 'utf8');
+    const b = Buffer.from(storedHash, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  return bcrypt.compareSync(code, storedHash);
+}
+
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -50,4 +71,4 @@ function requireAuth(req, res, next) {
 const requireRole = (role) => (req, res, next) =>
   req.user.role === role ? next() : res.status(403).json({ error: `${role} access only` });
 
-module.exports = { signToken, signOtpToken, verifyOtpToken, requireAuth, requireRole };
+module.exports = { signToken, signOtpToken, verifyOtpToken, hashOtpCode, verifyOtpCode, requireAuth, requireRole };

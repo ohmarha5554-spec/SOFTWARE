@@ -2,9 +2,10 @@ const crypto = require('crypto');
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const db = require('../db');
-const { signToken, signOtpToken, verifyOtpToken, requireAuth } = require('../middleware/auth');
+const { signToken, signOtpToken, verifyOtpToken, hashOtpCode, verifyOtpCode, requireAuth } = require('../middleware/auth');
 const { createNotification } = require('../lib/notify');
-const { getMailerStatus, sendEmail, buildBrandedHtml } = require('../lib/mailer');
+const { runInBackground } = require('../lib/background');
+const { getMailerStatus, sendEmail, buildBrandedHtml, isUsingTestSender } = require('../lib/mailer');
 
 const publicUser = (u) => ({
   id: u.id,
@@ -24,7 +25,7 @@ function isVerificationRequired() {
 
 function issueOtp(email, purpose, extra = {}) {
   const code = String(crypto.randomInt(100000, 1000000));
-  const codeHash = bcrypt.hashSync(code, 8);
+  const codeHash = hashOtpCode(code);
   const expiresAt = new Date(Date.now() + 15 * 60000).toISOString();
   db.prepare(
     "UPDATE email_verifications SET consumed_at = datetime('now') WHERE email = ? AND purpose = ? AND consumed_at IS NULL"
@@ -48,7 +49,7 @@ function consumeOtp(email, purpose, code, verificationToken, expectedExtra = {})
 
   if (record) {
     if (new Date(record.expires_at) <= new Date()) return false;
-    if (!bcrypt.compareSync(cleanCode, record.code_hash)) return false;
+    if (!verifyOtpCode(cleanCode, record.code_hash)) return false;
     db.prepare("UPDATE email_verifications SET consumed_at = datetime('now') WHERE id = ?").run(record.id);
     return true;
   }
@@ -61,10 +62,19 @@ function consumeOtp(email, purpose, code, verificationToken, expectedExtra = {})
     for (const [k, v] of Object.entries(expectedExtra)) {
       if (payload[k] !== v) return false;
     }
-    return Boolean(payload.codeHash && bcrypt.compareSync(cleanCode, payload.codeHash));
+    return Boolean(payload.codeHash && verifyOtpCode(cleanCode, payload.codeHash));
   } catch {
     return false;
   }
+}
+
+async function dispatchEmail(emailPayload, { label, wait = false } = {}) {
+  if (wait || isUsingTestSender()) {
+    await sendEmail(emailPayload);
+    return { queued: false };
+  }
+  runInBackground(sendEmail(emailPayload), label);
+  return { queued: true };
 }
 
 // GET /api/auth/email-status
@@ -76,10 +86,10 @@ router.get('/email-status', (req, res) => {
   });
 });
 
-// POST /api/auth/send-verification { name?, email }
+// POST /api/auth/send-verification { name?, email, wait? }
 router.post('/send-verification', async (req, res, next) => {
   try {
-    const { name = 'Student', email } = req.body || {};
+    const { name = 'Student', email, wait = false } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!cleanEmail || !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'A valid email address is required' });
@@ -99,24 +109,30 @@ router.post('/send-verification', async (req, res, next) => {
 
     const { code, verificationToken } = issueOtp(cleanEmail, 'register');
     const cleanName = String(name || 'Student').trim() || 'Student';
-    await sendEmail({
-      to: cleanEmail,
-      subject: `SkillExchange — Verification code: ${code}`,
-      text: `Hi ${cleanName},\n\nYour SkillExchange verification code is: ${code}\nIt expires in 15 minutes.\n\nIf you did not request this, you can ignore this email.`,
-      html: buildBrandedHtml({
-        heading: 'Verify your Gmail address',
-        intro: `Hi ${cleanName},\n\nUse the 6-digit code below to verify your email and complete your SkillExchange account creation.`,
-        code,
-        footer: 'This code expires in 15 minutes. Never share it with anyone.',
-      }),
-    });
+    const { queued } = await dispatchEmail(
+      {
+        to: cleanEmail,
+        subject: `SkillExchange — Verification code: ${code}`,
+        text: `Hi ${cleanName},\n\nYour SkillExchange verification code is: ${code}\nIt expires in 15 minutes.\n\nIf you did not request this, you can ignore this email.`,
+        html: buildBrandedHtml({
+          heading: 'Verify your Gmail address',
+          intro: `Hi ${cleanName},\n\nUse the 6-digit code below to verify your email and complete your SkillExchange account creation.`,
+          code,
+          footer: 'This code expires in 15 minutes. Never share it with anyone.',
+        }),
+      },
+      { label: 'send-verification', wait: Boolean(wait) }
+    );
 
     res.json({
       ok: true,
+      queued,
       provider: status.provider,
       expires_in_minutes: 15,
       verification_token: verificationToken,
-      message: `Verification code sent to ${cleanEmail}`,
+      message: queued
+        ? `Verification code is on its way to ${cleanEmail} — check your Gmail Inbox (or Spam) in a few seconds.`
+        : `Verification code sent to ${cleanEmail}`,
     });
   } catch (err) {
     if (err.code === 'MAILER_NOT_CONFIGURED') {
@@ -169,16 +185,19 @@ router.post('/register', async (req, res) => {
   let emailNotificationSent = false;
   if (getMailerStatus().configured) {
     try {
-      await sendEmail({
-        to: user.email,
-        subject: 'Welcome to SkillExchange — Account created',
-        text: `Hi ${user.name},\n\nYour SkillExchange account (${user.email}) is now active! You can list the skills you teach, choose skills you want to learn, and connect with students across AIU.`,
-        html: buildBrandedHtml({
-          heading: 'Welcome to SkillExchange',
-          intro: `Hi ${user.name},\n\nYour account (${user.email}) has been verified and created successfully. You are ready to add your skills, set weekly availability, and request skill exchanges.`,
-          footer: 'Alamein International University · CSE251 Student Skill Exchange Platform',
-        }),
-      });
+      await dispatchEmail(
+        {
+          to: user.email,
+          subject: 'Welcome to SkillExchange — Account created',
+          text: `Hi ${user.name},\n\nYour SkillExchange account (${user.email}) is now active! You can list the skills you teach, choose skills you want to learn, and connect with students across AIU.`,
+          html: buildBrandedHtml({
+            heading: 'Welcome to SkillExchange',
+            intro: `Hi ${user.name},\n\nYour account (${user.email}) has been verified and created successfully. You are ready to add your skills, set weekly availability, and request skill exchanges.`,
+            footer: 'Alamein International University · CSE251 Student Skill Exchange Platform',
+          }),
+        },
+        { label: 'welcome-email', wait: Boolean(req.body?.wait) }
+      );
       emailNotificationSent = true;
     } catch (err) {
       console.error('[mailer] Welcome email failed:', err.message);
@@ -192,7 +211,7 @@ router.post('/register', async (req, res) => {
   });
 });
 
-// POST /api/auth/forgot-password { email }
+// POST /api/auth/forgot-password { email, wait? }
 router.post('/forgot-password', async (req, res) => {
   try {
     const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
@@ -214,23 +233,29 @@ router.post('/forgot-password', async (req, res) => {
     const { code, verificationToken } = issueOtp(cleanEmail, 'reset_password', {
       pv: user.password_hash.slice(0, 16),
     });
-    await sendEmail({
-      to: user.email,
-      subject: `SkillExchange — Password reset code: ${code}`,
-      text: `Hi ${user.name},\n\nYour password reset code is: ${code}\nIt expires in 15 minutes.`,
-      html: buildBrandedHtml({
-        heading: 'Password reset request',
-        intro: `Hi ${user.name},\n\nEnter this 6-digit verification code in SkillExchange to reset your password.`,
-        code,
-        footer: 'This code expires in 15 minutes. If you did not request a password reset, please ignore this message.',
-      }),
-    });
+    const { queued } = await dispatchEmail(
+      {
+        to: user.email,
+        subject: `SkillExchange — Password reset code: ${code}`,
+        text: `Hi ${user.name},\n\nYour password reset code is: ${code}\nIt expires in 15 minutes.`,
+        html: buildBrandedHtml({
+          heading: 'Password reset request',
+          intro: `Hi ${user.name},\n\nEnter this 6-digit verification code in SkillExchange to reset your password.`,
+          code,
+          footer: 'This code expires in 15 minutes. If you did not request a password reset, please ignore this message.',
+        }),
+      },
+      { label: 'forgot-password', wait: Boolean(req.body?.wait) }
+    );
 
     res.json({
       ok: true,
+      queued,
       provider: status.provider,
       verification_token: verificationToken,
-      message: `Reset code sent to ${user.email}`,
+      message: queued
+        ? `Reset code is on its way to ${user.email} — check your Gmail Inbox (or Spam) in a few seconds.`
+        : `Reset code sent to ${user.email}`,
     });
   } catch (err) {
     res.status(502).json({ error: `Failed to send reset email: ${err.message}` });

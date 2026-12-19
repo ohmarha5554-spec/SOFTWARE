@@ -51,6 +51,8 @@ const call = async (method, path, body, token, root = false) => {
   assert.equal(otpReq.status, 200);
   assert.ok(otpReq.data.verification_token);
   assert.equal(sentEmails.length, 1);
+  const otpRow = db.prepare('SELECT code_hash FROM email_verifications WHERE email = ? ORDER BY id DESC LIMIT 1').get('nour@gmail.com');
+  assert.ok(otpRow && otpRow.code_hash.startsWith('sha256:'));
   const otpMatch = sentEmails[0].text.match(/\b(\d{6})\b/);
   assert.ok(otpMatch);
 

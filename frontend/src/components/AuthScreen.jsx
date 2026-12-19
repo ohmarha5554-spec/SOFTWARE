@@ -346,6 +346,9 @@ export default function AuthScreen({ onAuthenticated }) {
                     maxLength={6}
                     required
                   />
+                  <span style={{ fontSize: 11, color: '#655f79' }}>
+                    Arrives in a few seconds — also check Spam or Updates if you do not see it right away.
+                  </span>
                 </div>
 
                 {mode === 'forgot' && (
@@ -391,7 +394,13 @@ export default function AuthScreen({ onAuthenticated }) {
 
             <button type="submit" className="btn-primary" disabled={loading}>
               {loading
-                ? 'Please wait...'
+                ? mode === 'login'
+                  ? 'Signing in...'
+                  : otpSent
+                    ? mode === 'forgot'
+                      ? 'Updating password...'
+                      : 'Creating account...'
+                    : 'Sending code...'
                 : mode === 'login'
                   ? 'Sign in'
                   : mode === 'register'
