@@ -4,7 +4,7 @@
 **University:** Alamein International University (AIU), Faculty of Computer Science & Engineering  
 **Project:** Student Skill Exchange Platform
 
-A full-stack peer-to-peer platform enabling university students to register skills they offer and want, discover mutual skill matches, exchange messages, track learning goals and shared resources, schedule non-overlapping sessions, submit ratings/reviews, and manage platform moderation through an admin dashboard.
+A full-stack peer-to-peer platform enabling university students to register skills they offer and want, manage weekly availability, discover mutual skill matches, shortlist saved partners, coordinate exchange agreements, schedule non-overlapping sessions (with `.ics` calendar export), track learning goals and shared resources, message partners, submit ratings/reviews, manage notifications, and administer moderation queues via a dedicated admin dashboard.
 
 ---
 
@@ -26,25 +26,37 @@ A full-stack peer-to-peer platform enabling university students to register skil
 ```text
 SOFTWARE/
 ├── .gitignore
+├── package.json             # Root scripts for installing, building, seeding, and running fullstack app
 ├── README.md
-└── backend/                 # Node.js + Express + SQLite REST API
-    ├── .env.example
+├── backend/                 # Node.js + Express + SQLite REST API
+│   ├── .env.example
+│   ├── package.json
+│   ├── README.md            # Detailed backend & API reference
+│   ├── src/
+│   │   ├── app.js           # Express app, API mounting, and production frontend static serving
+│   │   ├── db.js            # SQLite schema initialization (users, skills, availability, matches, sessions, ratings, reports, messages, learning, notifications)
+│   │   ├── seed.js          # Demo accounts, skills, availability, exchanges, sessions, messages, learning, reports & notifications
+│   │   ├── server.js        # HTTP server entry point
+│   │   ├── lib/             # Notification helper
+│   │   ├── middleware/      # JWT auth & role-based access control
+│   │   └── routes/          # auth, users, skills, availability, matches, sessions, ratings, reports, messages, learning, notifications, admin
+│   └── tests/
+│       └── smoke.test.js    # End-to-end API smoke test suite
+└── frontend/                # React + Vite SPA implementing all 8 Figma workspace screens
+    ├── index.html
     ├── package.json
-    ├── README.md            # Detailed backend & API reference
-    ├── src/
-    │   ├── app.js           # Express configuration & route mounting
-    │   ├── db.js            # SQLite schema initialization
-    │   ├── seed.js          # Demo accounts & skill catalog seed script
-    │   ├── server.js        # HTTP server entry point
-    │   ├── middleware/      # JWT auth & role-based access control
-    │   └── routes/          # auth, users, skills, matches, sessions, ratings, reports, messages, learning, admin
-    └── tests/
-        └── smoke.test.js    # End-to-end API smoke test suite
+    ├── vite.config.js       # Proxies /api requests to backend during local dev
+    ├── public/assets/       # Figma SVG icons and hero motifs
+    └── src/
+        ├── App.jsx          # Auth session state, workspace shell & screen router
+        ├── api.js           # Fetch client for all backend endpoints
+        ├── styles.css       # Design system tokens & responsive layout
+        └── components/      # AuthScreen, Sidebar, WorkspaceBar, HeroBanner, Modal, AccountView, DiscoverView, ExchangesView, SessionsView, LearningView, MessagesView, AdminView, NotificationsView
 ```
 
 ---
 
-## How to Run the Project (Backend)
+## How to Run the Full-Stack Project Locally
 
 ### Prerequisites
 - [Node.js](https://nodejs.org/) (v18+ recommended; verified on Node.js v26.13.1)
@@ -56,18 +68,16 @@ git clone https://github.com/ohmarha5554-spec/SOFTWARE.git
 cd SOFTWARE
 ```
 
-### 2. Install backend dependencies
+### 2. Install dependencies (backend & frontend)
 ```bash
-cd backend
-npm install
+npm run install:all
 ```
 
 ### 3. Configure environment variables
-Create a `.env` file inside `backend/` based on `backend/.env.example`:
+Create `backend/.env` based on `backend/.env.example` and set `JWT_SECRET` (minimum 24 characters):
 ```bash
-cp .env.example .env
+cp backend/.env.example backend/.env
 ```
-Update `JWT_SECRET` in `backend/.env` with a secret string of **at least 24 characters**:
 ```env
 PORT=3000
 JWT_SECRET=replace-with-a-random-secret-at-least-24-characters
@@ -75,8 +85,9 @@ DB_FILE=./data/skill-exchange.db
 CORS_ORIGIN=*
 ```
 
-### 4. Seed the database
+### 4. Build the frontend & seed the database
 ```bash
+npm run build
 npm run seed
 ```
 
@@ -84,19 +95,23 @@ npm run seed
 - **Admin:** `admin@aiu.edu.eg`
 - **Students:** `shahd@aiu.edu.eg`, `omar@aiu.edu.eg`, `ali@aiu.edu.eg`, `ahmed@aiu.edu.eg`, `moamen@aiu.edu.eg`, `mohannad@aiu.edu.eg`
 
-### 5. Start the API server
+### 5. Start the application
 ```bash
 npm start
-# Or for auto-reload during development:
-npm run dev
 ```
-The API will be available at `http://localhost:3000` (health check: `GET /api/health`).
+Open `http://localhost:3000` in your browser (Express serves the built React frontend and handles `/api/*` endpoints).
+
+For frontend hot-reload during development, run backend and frontend in separate terminals:
+```bash
+npm run dev:backend   # http://localhost:3000
+npm run dev:frontend  # http://localhost:5173 (proxies /api -> 3000)
+```
 
 ### 6. Run automated tests
 ```bash
 npm test
 ```
-Runs the end-to-end smoke test suite (`tests/smoke.test.js`) against an isolated in-memory SQLite database.
+Runs the end-to-end smoke test suite (`backend/tests/smoke.test.js`) against an isolated in-memory SQLite database.
 
 ---
 
