@@ -5,9 +5,16 @@ try {
   // Optional outside Vercel serverless runtime
 }
 
+const SYMBOL_FOR_REQ_CONTEXT = Symbol.for('@vercel/request-context');
+
+function hasWaitUntilSupport() {
+  if (!process.env.VERCEL) return true;
+  return typeof globalThis[SYMBOL_FOR_REQ_CONTEXT]?.get?.()?.waitUntil === 'function';
+}
+
 /**
- * Keep asynchronous work alive after an HTTP response finishes on Vercel Serverless,
- * while logging any background failure safely without crashing the process.
+ * Keep asynchronous work alive after an HTTP response finishes when a persistent
+ * Node process or active Vercel waitUntil context is available.
  */
 function runInBackground(promise, label = 'background task') {
   const safePromise = Promise.resolve(promise).catch((err) => {
@@ -18,11 +25,11 @@ function runInBackground(promise, label = 'background task') {
     try {
       vercelWaitUntil(safePromise);
     } catch {
-      // Ignore outside active Vercel request context (e.g. local Node or unit tests)
+      // Ignore outside active Vercel request context
     }
   }
 
   return safePromise;
 }
 
-module.exports = { runInBackground };
+module.exports = { runInBackground, hasWaitUntilSupport };

@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const db = require('../db');
 const { signToken, signOtpToken, verifyOtpToken, hashOtpCode, verifyOtpCode, requireAuth } = require('../middleware/auth');
 const { createNotification } = require('../lib/notify');
-const { runInBackground } = require('../lib/background');
+const { runInBackground, hasWaitUntilSupport } = require('../lib/background');
 const { getMailerStatus, sendEmail, buildBrandedHtml, isUsingTestSender } = require('../lib/mailer');
 
 const publicUser = (u) => ({
@@ -68,13 +68,15 @@ function consumeOtp(email, purpose, code, verificationToken, expectedExtra = {})
   }
 }
 
-async function dispatchEmail(emailPayload, { label, wait = false } = {}) {
-  if (wait || isUsingTestSender()) {
-    await sendEmail(emailPayload);
-    return { queued: false };
+async function dispatchEmail(emailPayload, { label, required = false, wait = false } = {}) {
+  // Critical OTP emails and serverless environments without an active waitUntil context
+  // must finish sending to Gmail SMTP before the HTTP response closes.
+  if (required || wait || isUsingTestSender() || !hasWaitUntilSupport()) {
+    const info = await sendEmail(emailPayload);
+    return { queued: false, messageId: info?.id || null };
   }
   runInBackground(sendEmail(emailPayload), label);
-  return { queued: true };
+  return { queued: true, messageId: null };
 }
 
 // GET /api/auth/email-status
@@ -83,13 +85,14 @@ router.get('/email-status', (req, res) => {
   res.json({
     ...status,
     require_verification: isVerificationRequired(),
+    wait_until_active: hasWaitUntilSupport(),
   });
 });
 
-// POST /api/auth/send-verification { name?, email, wait? }
+// POST /api/auth/send-verification { name?, email }
 router.post('/send-verification', async (req, res, next) => {
   try {
-    const { name = 'Student', email, wait = false } = req.body || {};
+    const { name = 'Student', email } = req.body || {};
     const cleanEmail = String(email || '').trim().toLowerCase();
     if (!cleanEmail || !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'A valid email address is required' });
@@ -109,7 +112,7 @@ router.post('/send-verification', async (req, res, next) => {
 
     const { code, verificationToken } = issueOtp(cleanEmail, 'register');
     const cleanName = String(name || 'Student').trim() || 'Student';
-    const { queued } = await dispatchEmail(
+    const { messageId } = await dispatchEmail(
       {
         to: cleanEmail,
         subject: `SkillExchange — Verification code: ${code}`,
@@ -121,18 +124,17 @@ router.post('/send-verification', async (req, res, next) => {
           footer: 'This code expires in 15 minutes. Never share it with anyone.',
         }),
       },
-      { label: 'send-verification', wait: Boolean(wait) }
+      { label: 'send-verification', required: true }
     );
 
     res.json({
       ok: true,
-      queued,
+      queued: false,
       provider: status.provider,
+      message_id: messageId,
       expires_in_minutes: 15,
       verification_token: verificationToken,
-      message: queued
-        ? `Verification code is on its way to ${cleanEmail} — check your Gmail Inbox (or Spam) in a few seconds.`
-        : `Verification code sent to ${cleanEmail}`,
+      message: `Verification code sent to ${cleanEmail}`,
     });
   } catch (err) {
     if (err.code === 'MAILER_NOT_CONFIGURED') {
@@ -233,7 +235,7 @@ router.post('/forgot-password', async (req, res) => {
     const { code, verificationToken } = issueOtp(cleanEmail, 'reset_password', {
       pv: user.password_hash.slice(0, 16),
     });
-    const { queued } = await dispatchEmail(
+    const { messageId } = await dispatchEmail(
       {
         to: user.email,
         subject: `SkillExchange — Password reset code: ${code}`,
@@ -245,17 +247,16 @@ router.post('/forgot-password', async (req, res) => {
           footer: 'This code expires in 15 minutes. If you did not request a password reset, please ignore this message.',
         }),
       },
-      { label: 'forgot-password', wait: Boolean(req.body?.wait) }
+      { label: 'forgot-password', required: true }
     );
 
     res.json({
       ok: true,
-      queued,
+      queued: false,
       provider: status.provider,
+      message_id: messageId,
       verification_token: verificationToken,
-      message: queued
-        ? `Reset code is on its way to ${user.email} — check your Gmail Inbox (or Spam) in a few seconds.`
-        : `Reset code sent to ${user.email}`,
+      message: `Reset code sent to ${user.email}`,
     });
   } catch (err) {
     res.status(502).json({ error: `Failed to send reset email: ${err.message}` });
