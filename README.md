@@ -85,6 +85,8 @@ DB_FILE=./data/skill-exchange.db
 CORS_ORIGIN=*
 ```
 
+*(Optional — for live Gmail OTP verification & email notifications on registration/matches/sessions)* add either **Gmail API OAuth2** (`GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER_EMAIL`) or a **Gmail App Password** (`GMAIL_USER`, `GMAIL_APP_PASSWORD`) to `backend/.env` (see [backend/README.md](./backend/README.md)).
+
 ### 4. Build the frontend & seed the database
 ```bash
 npm run build
