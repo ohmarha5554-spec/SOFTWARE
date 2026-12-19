@@ -7,6 +7,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "seed": "node src/seed.js",
+    "db:inspect": "node src/scripts/inspect-db.js",
     "test": "node tests/smoke.test.js",
     "test:gmail": "node src/scripts/test-gmail.js"
   },
