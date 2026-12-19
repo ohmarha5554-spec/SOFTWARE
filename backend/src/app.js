@@ -3,6 +3,11 @@ const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
 const path = require('path');
+const { ensureSeeded } = require('./seed');
+
+if (process.env.VERCEL || process.env.AUTO_SEED === 'true') {
+  ensureSeeded();
+}
 
 const app = express();
 const rawOrigin = process.env.CORS_ORIGIN || '*';

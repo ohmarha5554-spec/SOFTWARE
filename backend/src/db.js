@@ -3,11 +3,18 @@ const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
 
-const file = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'skill-exchange.db');
+const defaultDbPath = process.env.VERCEL
+  ? '/tmp/skill-exchange.db'
+  : path.join(__dirname, '..', 'data', 'skill-exchange.db');
+const file = process.env.DB_FILE || defaultDbPath;
 if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
 
 const db = new Database(file);
-db.pragma('journal_mode = WAL');
+try {
+  db.pragma('journal_mode = WAL');
+} catch {
+  // Some serverless/temp filesystems disallow WAL; default journal mode works cleanly.
+}
 db.pragma('foreign_keys = ON');
 
 db.exec(`
