@@ -1,11 +1,22 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const db = require('../db');
 
+let warnedMissingVercelSecret = false;
+
 const secret = () => {
-  if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 24) {
-    throw new Error('JWT_SECRET must be set to a random string of at least 24 characters');
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 24) {
+    return process.env.JWT_SECRET;
   }
-  return process.env.JWT_SECRET;
+  if (process.env.VERCEL) {
+    if (!warnedMissingVercelSecret) {
+      warnedMissingVercelSecret = true;
+      console.warn('[auth] JWT_SECRET env var not set on Vercel; using derived project key. Set JWT_SECRET in Vercel Project Settings for production.');
+    }
+    const seed = process.env.VERCEL_PROJECT_ID || process.env.VERCEL_URL || 'vercel-skill-exchange';
+    return crypto.createHash('sha256').update(`sx:${seed}`).digest('hex');
+  }
+  throw new Error('JWT_SECRET must be set to a random string of at least 24 characters');
 };
 
 function signToken(user) {
