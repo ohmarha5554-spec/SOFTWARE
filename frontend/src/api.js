@@ -39,6 +39,10 @@ export async function apiRequest(path, { method = 'GET', body, token = getToken(
 
 export const api = {
   // Auth
+  emailStatus: () => apiRequest('/api/auth/email-status', { token: '' }),
+  sendVerification: (payload) => apiRequest('/api/auth/send-verification', { method: 'POST', body: payload, token: '' }),
+  forgotPassword: (payload) => apiRequest('/api/auth/forgot-password', { method: 'POST', body: payload, token: '' }),
+  resetPasswordWithCode: (payload) => apiRequest('/api/auth/reset-password', { method: 'POST', body: payload, token: '' }),
   login: (payload) => apiRequest('/api/auth/login', { method: 'POST', body: payload, token: '' }),
   register: (payload) => apiRequest('/api/auth/register', { method: 'POST', body: payload, token: '' }),
   me: () => apiRequest('/api/auth/me'),

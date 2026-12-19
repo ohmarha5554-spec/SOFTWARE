@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api } from '../api';
 
 const DEMO_ACCOUNTS = [
@@ -9,24 +9,133 @@ const DEMO_ACCOUNTS = [
 ];
 
 export default function AuthScreen({ onAuthenticated }) {
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
   const [name, setName] = useState('');
   const [major, setMajor] = useState('Computer Science · Alamein International University');
   const [email, setEmail] = useState('omar@aiu.edu.eg');
   const [password, setPassword] = useState('123456');
+
+  // Gmail verification / reset flow state
+  const [emailStatus, setEmailStatus] = useState({ configured: false, provider: null, require_verification: false });
+  const [otpSent, setOtpSent] = useState(false);
+  const [verificationCode, setVerificationCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [statusNotice, setStatusNotice] = useState('');
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    api
+      .emailStatus()
+      .then((res) => setEmailStatus(res))
+      .catch(() => {});
+  }, []);
+
+  function switchMode(nextMode) {
+    setMode(nextMode);
+    setError('');
+    setStatusNotice('');
+    setOtpSent(false);
+    setVerificationCode('');
+    if (nextMode === 'register' && email === 'omar@aiu.edu.eg') {
+      setEmail('');
+      setPassword('');
+    } else if (nextMode === 'login' && !email) {
+      setEmail('omar@aiu.edu.eg');
+      setPassword('123456');
+    }
+  }
+
+  async function handleSendSignupCode() {
+    setError('');
+    setStatusNotice('');
+    if (!name.trim()) {
+      setError('Please enter your full name first.');
+      return;
+    }
+    if (!email.trim()) {
+      setError('Please enter your Gmail address.');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await api.sendVerification({ name: name.trim(), email: email.trim() });
+      setOtpSent(true);
+      setStatusNotice(res.message || `6-digit verification code sent to ${email.trim()}`);
+    } catch (err) {
+      setError(err.message || 'Failed to send verification code to Gmail.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendResetCode(e) {
+    e.preventDefault();
+    setError('');
+    setStatusNotice('');
+    setLoading(true);
+    try {
+      const res = await api.forgotPassword({ email: email.trim() });
+      setOtpSent(true);
+      setStatusNotice(res.message || `Reset code sent to ${email.trim()}`);
+    } catch (err) {
+      setError(err.message || 'Failed to send password reset code.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
+    setStatusNotice('');
     setLoading(true);
     try {
-      const res =
-        mode === 'login'
-          ? await api.login({ email, password })
-          : await api.register({ name, email, password, major });
-      onAuthenticated(res.token, res.user);
+      if (mode === 'login') {
+        const res = await api.login({ email, password });
+        onAuthenticated(res.token, res.user);
+        return;
+      }
+
+      if (mode === 'register') {
+        if (emailStatus.require_verification && !otpSent) {
+          await handleSendSignupCode();
+          return;
+        }
+        const payload = {
+          name,
+          email,
+          password,
+          major,
+          ...(emailStatus.require_verification || verificationCode ? { verification_code: verificationCode } : {}),
+        };
+        const res = await api.register(payload);
+        onAuthenticated(res.token, res.user);
+        return;
+      }
+
+      if (mode === 'forgot') {
+        if (!otpSent) {
+          await handleSendResetCode(e);
+          return;
+        }
+        const res = await api.resetPasswordWithCode({
+          email,
+          verification_code: verificationCode,
+          new_password: newPassword,
+        });
+        setMode('login');
+        setPassword(newPassword);
+        setOtpSent(false);
+        setVerificationCode('');
+        setNewPassword('');
+        setStatusNotice(res.message || 'Password updated! Sign in with your new password.');
+      }
     } catch (err) {
       setError(err.message || 'Authentication failed');
     } finally {
@@ -36,6 +145,7 @@ export default function AuthScreen({ onAuthenticated }) {
 
   async function quickLogin(demoEmail) {
     setError('');
+    setStatusNotice('');
     setLoading(true);
     try {
       const res = await api.login({ email: demoEmail, password: '123456' });
@@ -64,13 +174,13 @@ export default function AuthScreen({ onAuthenticated }) {
           <p className="hero-eyebrow">ALAMEIN INTERNATIONAL UNIVERSITY · CSE251</p>
           <h1 className="auth-hero-headline">Exchange skills, schedule sessions, and track your learning progress.</h1>
           <p className="auth-hero-copy">
-            Connect with peers across campus, match complementary skills, coordinate study sessions without schedule
-            conflicts, and review completed exchanges.
+            Create your own verified student account from scratch, add your skills and weekly schedule, and receive
+            real-time notifications in-app and via Gmail.
           </p>
           <div className="auth-feature-list">
-            <div className="auth-feature-item">01–06 · Student Workspace: Skills, Matching, Exchanges, Sessions, Learning & Chat</div>
-            <div className="auth-feature-item">07 · Administration: Moderation Queue, Account Controls & Skill Categories</div>
-            <div className="auth-feature-item">08 · Notification Center: Live updates synced with SQLite database</div>
+            <div className="auth-feature-item">01–06 · Student Workspace: Skills, Matching, Exchanges, Sessions, Learning &amp; Chat</div>
+            <div className="auth-feature-item">07 · Administration: Moderation Queue, Account Controls &amp; Skill Categories</div>
+            <div className="auth-feature-item">08 · Real SQLite Database + Gmail API Verification &amp; Email Notifications</div>
           </div>
         </div>
 
@@ -82,11 +192,19 @@ export default function AuthScreen({ onAuthenticated }) {
       <div className="auth-form-side">
         <div className="auth-card">
           <div className="panel-heading">
-            <h2 className="panel-title">{mode === 'login' ? 'Sign in to SkillExchange' : 'Create student account'}</h2>
+            <h2 className="panel-title">
+              {mode === 'login'
+                ? 'Sign in to SkillExchange'
+                : mode === 'register'
+                  ? 'Create your student account'
+                  : 'Reset password via Gmail'}
+            </h2>
             <p className="panel-subtitle">
               {mode === 'login'
-                ? 'Sign in as a student or admin to open your dedicated workspace.'
-                : 'Register a new student profile to list skills and find exchange partners.'}
+                ? 'Sign in with your own account or test a starter account below.'
+                : mode === 'register'
+                  ? 'Register a fresh account stored directly in SQLite (starts empty so you build your own profile).'
+                  : 'Receive a 6-digit verification code on your Gmail to set a new password.'}
             </p>
           </div>
 
@@ -94,24 +212,55 @@ export default function AuthScreen({ onAuthenticated }) {
             <button
               type="button"
               className={`pill pill-btn ${mode === 'login' ? 'pill-purple' : 'pill-neutral'}`}
-              onClick={() => {
-                setMode('login');
-                setError('');
-              }}
+              onClick={() => switchMode('login')}
             >
               Sign in
             </button>
             <button
               type="button"
               className={`pill pill-btn ${mode === 'register' ? 'pill-purple' : 'pill-neutral'}`}
-              onClick={() => {
-                setMode('register');
-                setError('');
-              }}
+              onClick={() => switchMode('register')}
             >
               Create account
             </button>
+            <button
+              type="button"
+              className={`pill pill-btn ${mode === 'forgot' ? 'pill-purple' : 'pill-neutral'}`}
+              onClick={() => switchMode('forgot')}
+            >
+              Forgot password
+            </button>
           </div>
+
+          {mode !== 'login' && (
+            <div className={emailStatus.configured ? 'highlight-box' : 'surface-card-sm'}>
+              <p className="highlight-title">
+                {emailStatus.configured
+                  ? `Gmail verification active (${emailStatus.provider === 'gmail_api' ? 'Gmail API OAuth2' : 'Gmail SMTP'})`
+                  : 'Gmail credentials not yet set in backend/.env'}
+              </p>
+              <p className="highlight-text">
+                {emailStatus.configured
+                  ? 'A 6-digit code and a welcome notification will be delivered to your Gmail inbox.'
+                  : 'To send real emails to your Gmail inbox, add GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET / GMAIL_REFRESH_TOKEN (or GMAIL_USER + GMAIL_APP_PASSWORD) in backend/.env. You can still register directly in the SQLite database right now.'}
+              </p>
+            </div>
+          )}
+
+          {statusNotice && (
+            <div
+              style={{
+                background: '#e5f7ef',
+                color: '#15634f',
+                borderRadius: 8,
+                padding: '9px 12px',
+                fontSize: 12,
+                fontWeight: 600,
+              }}
+            >
+              {statusNotice}
+            </div>
+          )}
 
           {error && <div className="alert-error">{error}</div>}
 
@@ -125,7 +274,8 @@ export default function AuthScreen({ onAuthenticated }) {
                     className="input-field"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="e.g. Nour Hassan"
+                    placeholder="e.g. Omar Hany"
+                    disabled={otpSent}
                     required
                   />
                 </div>
@@ -137,46 +287,121 @@ export default function AuthScreen({ onAuthenticated }) {
                     value={major}
                     onChange={(e) => setMajor(e.target.value)}
                     placeholder="Computer Science · AIU"
+                    disabled={otpSent}
                   />
                 </div>
               </>
             )}
 
             <div className="form-group">
-              <label className="form-label" htmlFor="auth-email">University email</label>
+              <label className="form-label" htmlFor="auth-email">
+                {mode === 'login' ? 'Email address' : 'Your Gmail / University email'}
+              </label>
               <input
                 id="auth-email"
                 type="email"
                 className="input-field"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@aiu.edu.eg"
+                placeholder="yourname@gmail.com"
+                disabled={otpSent}
                 required
               />
             </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="auth-password">Password</label>
-              <input
-                id="auth-password"
-                type="password"
-                className="input-field"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Minimum 6 characters"
-                required
-              />
-            </div>
+            {mode !== 'forgot' && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="auth-password">Password</label>
+                <input
+                  id="auth-password"
+                  type="password"
+                  className="input-field"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Minimum 6 characters"
+                  disabled={otpSent}
+                  required
+                />
+              </div>
+            )}
+
+            {(mode === 'register' || mode === 'forgot') && otpSent && (
+              <>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="auth-otp">6-digit Gmail verification code</label>
+                  <input
+                    id="auth-otp"
+                    className="input-field"
+                    value={verificationCode}
+                    onChange={(e) => setVerificationCode(e.target.value)}
+                    placeholder="123456"
+                    maxLength={6}
+                    required
+                  />
+                </div>
+
+                {mode === 'forgot' && (
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="auth-new-pass">New password</label>
+                    <input
+                      id="auth-new-pass"
+                      type="password"
+                      className="input-field"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Minimum 6 characters"
+                      minLength={6}
+                      required
+                    />
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={loading}
+                    onClick={mode === 'register' ? handleSendSignupCode : handleSendResetCode}
+                  >
+                    Resend code
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={loading}
+                    onClick={() => {
+                      setOtpSent(false);
+                      setVerificationCode('');
+                      setStatusNotice('');
+                    }}
+                  >
+                    Edit email
+                  </button>
+                </div>
+              </>
+            )}
 
             <button type="submit" className="btn-primary" disabled={loading}>
-              {loading ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
+              {loading
+                ? 'Please wait...'
+                : mode === 'login'
+                  ? 'Sign in'
+                  : mode === 'register'
+                    ? emailStatus.require_verification && !otpSent
+                      ? 'Send verification code to Gmail'
+                      : otpSent
+                        ? 'Verify Gmail & Create account'
+                        : 'Create account in SQLite'
+                    : !otpSent
+                      ? 'Send reset code to Gmail'
+                      : 'Reset password'}
             </button>
           </form>
 
           <div className="divider-line" />
 
           <div className="form-stack" style={{ gap: 8 }}>
-            <p className="section-micro-label">Quick demo sign-in (password: 123456)</p>
+            <p className="section-micro-label">Starter demo accounts in SQLite (password: 123456)</p>
             <div className="demo-grid">
               {DEMO_ACCOUNTS.map((acc) => (
                 <button
