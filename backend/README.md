@@ -19,10 +19,12 @@ Demo accounts (password `123456`): `admin@aiu.edu.eg`, `shahd@aiu.edu.eg`, `omar
 
 ```text
 src/app.js             Express app, route mounting, and production frontend static serving
-src/db.js              SQLite schema (users, skills, availability, saved_partners, matches, sessions, ratings, reports, messages, learning, notifications)
-src/lib/notify.js      Notification creation helper
+src/db.js              SQLite schema (users, email_verifications, skills, availability, saved_partners, matches, sessions, ratings, reports, messages, learning, notifications)
+src/lib/mailer.js      Gmail API (OAuth2) and Gmail SMTP (App Password) email delivery
+src/lib/notify.js      In-app and Gmail notification helper
 src/middleware/auth.js JWT authentication and role authorization
 src/routes/            auth, users, skills, availability, matches, sessions, ratings, reports, messages, learning, notifications, admin
+src/scripts/           test-gmail.js CLI check for Gmail credentials
 src/seed.js            Demo accounts, skills, availability, exchanges, sessions, chat, learning, reports & notifications
 tests/smoke.test.js    End-to-end tests for main flows and added features
 ```
@@ -34,7 +36,10 @@ All protected endpoints require `Authorization: Bearer <token>`.
 | Method & path | Access | Purpose |
 |---|---|---|
 | GET `/`, `/api/health` | Public | Serves built frontend (or JSON status) and API health check |
-| POST `/api/auth/register`, `/login` | Public | Register/login; returns token and user |
+| GET `/api/auth/email-status` | Public | Check whether Gmail API / Gmail SMTP verification is active |
+| POST `/api/auth/send-verification` | Public | Send 6-digit verification code to Gmail before registration |
+| POST `/api/auth/register`, `/login` | Public | Register/login; returns token, user, and welcome email status |
+| POST `/api/auth/forgot-password`, `/reset-password` | Public | Send 6-digit reset code to Gmail and update password |
 | GET/PUT `/api/auth/me` | Signed-in user | View/update profile |
 | POST `/api/auth/change-password` | Signed-in user | Change account password |
 | GET `/api/users?q=&skill_id=` | Signed-in user | Browse active students and their skills/availability/ratings |
@@ -98,3 +103,32 @@ Messaging is available only between the two participants of an accepted exchange
 - `JWT_SECRET` is mandatory and must contain at least 24 characters; the insecure development fallback was removed.
 - Session collision detection checks interval overlap, not just identical start timestamps. Duration must be 15–480 minutes.
 - Match suggestions are grouped so a student appears once, with all matching skills listed.
+
+## Gmail API & Email Notifications Setup
+
+To send real 6-digit verification codes, welcome emails, password resets, and platform notifications to users' Gmail inboxes, configure **either** option in `backend/.env`:
+
+### Option 1: Official Gmail API (OAuth 2.0)
+1. Enable the **Gmail API** in Google Cloud Console and create an OAuth 2.0 Client ID.
+2. Generate a refresh token with scope `https://www.googleapis.com/auth/gmail.send` (e.g. via OAuth 2.0 Playground).
+3. Add to `backend/.env`:
+   ```env
+   GMAIL_CLIENT_ID=...
+   GMAIL_CLIENT_SECRET=...
+   GMAIL_REFRESH_TOKEN=...
+   GMAIL_SENDER_EMAIL=yourname@gmail.com
+   ```
+
+### Option 2: Gmail SMTP (App Password — fastest local setup)
+1. Enable **2-Step Verification** in your Google Account security settings.
+2. Create an **App Password** for Mail (`16` characters).
+3. Add to `backend/.env`:
+   ```env
+   GMAIL_USER=yourname@gmail.com
+   GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx
+   ```
+
+Verify Gmail delivery anytime from `backend/`:
+```bash
+npm run test:gmail -- recipient@gmail.com
+```

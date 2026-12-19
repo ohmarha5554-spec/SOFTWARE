@@ -5,6 +5,7 @@ const assert = require('assert');
 const bcrypt = require('bcryptjs');
 const app = require('../src/app');
 const db = require('../src/db');
+const { setCustomSenderForTests } = require('../src/lib/mailer');
 
 const server = app.listen(0);
 const base = `http://localhost:${server.address().port}`;
@@ -20,6 +21,49 @@ const call = async (method, path, body, token, root = false) => {
 
 (async () => {
   assert.equal((await call('GET', '/health')).status, 200);
+  const emailOff = await call('GET', '/auth/email-status');
+  assert.equal(emailOff.status, 200);
+  assert.equal(emailOff.data.configured, false);
+  assert.equal((await call('POST', '/auth/send-verification', { email: 'verify@gmail.com' })).status, 503);
+
+  const sentEmails = [];
+  setCustomSenderForTests(async (msg) => {
+    sentEmails.push(msg);
+    return { ok: true, provider: 'test_transport', id: `msg-${sentEmails.length}` };
+  });
+  const emailOn = await call('GET', '/auth/email-status');
+  assert.equal(emailOn.data.configured, true);
+
+  const otpReq = await call('POST', '/auth/send-verification', { name: 'Nour', email: 'nour@gmail.com' });
+  assert.equal(otpReq.status, 200);
+  assert.equal(sentEmails.length, 1);
+  const otpMatch = sentEmails[0].text.match(/\b(\d{6})\b/);
+  assert.ok(otpMatch);
+
+  assert.equal(
+    (await call('POST', '/auth/register', { name: 'Nour', email: 'nour@gmail.com', password: 'secret123', verification_code: '000000' })).status,
+    400
+  );
+  const verifiedUser = await call('POST', '/auth/register', {
+    name: 'Nour',
+    email: 'nour@gmail.com',
+    password: 'secret123',
+    major: 'CSE',
+    verification_code: otpMatch[1],
+  });
+  assert.equal(verifiedUser.status, 201);
+  assert.equal(verifiedUser.data.user.email_verified, true);
+  assert.equal(verifiedUser.data.email_notification_sent, true);
+
+  const forgot = await call('POST', '/auth/forgot-password', { email: 'nour@gmail.com' });
+  assert.equal(forgot.status, 200);
+  const resetOtp = sentEmails[sentEmails.length - 1].text.match(/\b(\d{6})\b/)[1];
+  assert.equal(
+    (await call('POST', '/auth/reset-password', { email: 'nour@gmail.com', verification_code: resetOtp, new_password: 'newsecret123' })).status,
+    200
+  );
+  assert.equal((await call('POST', '/auth/login', { email: 'nour@gmail.com', password: 'newsecret123' })).status, 200);
+  setCustomSenderForTests(null);
 
   db.prepare("INSERT INTO users (name,email,password_hash,role) VALUES ('Admin','admin@x.com',?, 'admin')").run(bcrypt.hashSync('123456', 4));
   const a = await call('POST', '/auth/register', { name: 'Shahd', email: 'a@x.com', password: '123456', major: 'CSE' });
