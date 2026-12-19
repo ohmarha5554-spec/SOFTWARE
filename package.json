@@ -11,6 +11,7 @@
     "install:all": "npm install",
     "build": "npm --prefix frontend run build",
     "seed": "npm --prefix backend run seed",
+    "db:inspect": "npm --prefix backend run db:inspect",
     "start": "npm --prefix backend start",
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
