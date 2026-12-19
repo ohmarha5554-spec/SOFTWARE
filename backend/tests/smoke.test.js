@@ -49,12 +49,16 @@ const call = async (method, path, body, token, root = false) => {
 
   const otpReq = await call('POST', '/auth/send-verification', { name: 'Nour', email: 'nour@gmail.com' });
   assert.equal(otpReq.status, 200);
+  assert.ok(otpReq.data.verification_token);
   assert.equal(sentEmails.length, 1);
   const otpMatch = sentEmails[0].text.match(/\b(\d{6})\b/);
   assert.ok(otpMatch);
 
+  // Also test stateless token fallback (simulates separate serverless instances where DB row is absent)
+  db.prepare('DELETE FROM email_verifications WHERE email = ?').run('nour@gmail.com');
+
   assert.equal(
-    (await call('POST', '/auth/register', { name: 'Nour', email: 'nour@gmail.com', password: 'secret123', verification_code: '000000' })).status,
+    (await call('POST', '/auth/register', { name: 'Nour', email: 'nour@gmail.com', password: 'secret123', verification_code: '000000', verification_token: otpReq.data.verification_token })).status,
     400
   );
   const verifiedUser = await call('POST', '/auth/register', {
@@ -63,6 +67,7 @@ const call = async (method, path, body, token, root = false) => {
     password: 'secret123',
     major: 'CSE',
     verification_code: otpMatch[1],
+    verification_token: otpReq.data.verification_token,
   });
   assert.equal(verifiedUser.status, 201);
   assert.equal(verifiedUser.data.user.email_verified, true);
