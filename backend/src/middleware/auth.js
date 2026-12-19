@@ -23,6 +23,14 @@ function signToken(user) {
   return jwt.sign({ id: user.id, role: user.role }, secret(), { expiresIn: '7d' });
 }
 
+function signOtpToken(payload) {
+  return jwt.sign(payload, secret(), { expiresIn: '15m' });
+}
+
+function verifyOtpToken(token) {
+  return jwt.verify(token, secret());
+}
+
 function requireAuth(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
@@ -42,4 +50,4 @@ function requireAuth(req, res, next) {
 const requireRole = (role) => (req, res, next) =>
   req.user.role === role ? next() : res.status(403).json({ error: `${role} access only` });
 
-module.exports = { signToken, requireAuth, requireRole };
+module.exports = { signToken, signOtpToken, verifyOtpToken, requireAuth, requireRole };

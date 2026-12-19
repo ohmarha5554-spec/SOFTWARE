@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const router = require('express').Router();
 const bcrypt = require('bcryptjs');
 const db = require('../db');
-const { signToken, requireAuth } = require('../middleware/auth');
+const { signToken, signOtpToken, verifyOtpToken, requireAuth } = require('../middleware/auth');
 const { createNotification } = require('../lib/notify');
 const { getMailerStatus, sendEmail, buildBrandedHtml } = require('../lib/mailer');
 
@@ -22,31 +22,49 @@ function isVerificationRequired() {
   return getMailerStatus().configured || process.env.REQUIRE_EMAIL_VERIFICATION === 'true';
 }
 
-function issueOtp(email, purpose) {
+function issueOtp(email, purpose, extra = {}) {
   const code = String(crypto.randomInt(100000, 1000000));
+  const codeHash = bcrypt.hashSync(code, 8);
   const expiresAt = new Date(Date.now() + 15 * 60000).toISOString();
   db.prepare(
     "UPDATE email_verifications SET consumed_at = datetime('now') WHERE email = ? AND purpose = ? AND consumed_at IS NULL"
   ).run(email, purpose);
   db.prepare(
     'INSERT INTO email_verifications (email, purpose, code_hash, expires_at) VALUES (?,?,?,?)'
-  ).run(email, purpose, bcrypt.hashSync(code, 8), expiresAt);
-  return code;
+  ).run(email, purpose, codeHash, expiresAt);
+  const verificationToken = signOtpToken({ email, purpose, codeHash, ...extra });
+  return { code, verificationToken };
 }
 
-function consumeOtp(email, purpose, code) {
+function consumeOtp(email, purpose, code, verificationToken, expectedExtra = {}) {
   const cleanCode = String(code || '').trim();
   if (!/^\d{6}$/.test(cleanCode)) return false;
+
   const record = db.prepare(`
     SELECT * FROM email_verifications
     WHERE email = ? AND purpose = ? AND consumed_at IS NULL
     ORDER BY id DESC LIMIT 1
   `).get(email, purpose);
-  if (!record) return false;
-  if (new Date(record.expires_at) <= new Date()) return false;
-  if (!bcrypt.compareSync(cleanCode, record.code_hash)) return false;
-  db.prepare("UPDATE email_verifications SET consumed_at = datetime('now') WHERE id = ?").run(record.id);
-  return true;
+
+  if (record) {
+    if (new Date(record.expires_at) <= new Date()) return false;
+    if (!bcrypt.compareSync(cleanCode, record.code_hash)) return false;
+    db.prepare("UPDATE email_verifications SET consumed_at = datetime('now') WHERE id = ?").run(record.id);
+    return true;
+  }
+
+  // Fallback for stateless/serverless environments where sequential requests hit different instances
+  if (!verificationToken || typeof verificationToken !== 'string') return false;
+  try {
+    const payload = verifyOtpToken(verificationToken);
+    if (payload.email !== email || payload.purpose !== purpose) return false;
+    for (const [k, v] of Object.entries(expectedExtra)) {
+      if (payload[k] !== v) return false;
+    }
+    return Boolean(payload.codeHash && bcrypt.compareSync(cleanCode, payload.codeHash));
+  } catch {
+    return false;
+  }
 }
 
 // GET /api/auth/email-status
@@ -79,7 +97,7 @@ router.post('/send-verification', async (req, res, next) => {
       });
     }
 
-    const code = issueOtp(cleanEmail, 'register');
+    const { code, verificationToken } = issueOtp(cleanEmail, 'register');
     const cleanName = String(name || 'Student').trim() || 'Student';
     await sendEmail({
       to: cleanEmail,
@@ -97,6 +115,7 @@ router.post('/send-verification', async (req, res, next) => {
       ok: true,
       provider: status.provider,
       expires_in_minutes: 15,
+      verification_token: verificationToken,
       message: `Verification code sent to ${cleanEmail}`,
     });
   } catch (err) {
@@ -107,9 +126,9 @@ router.post('/send-verification', async (req, res, next) => {
   }
 });
 
-// POST /api/auth/register  { name, email, password, major?, verification_code? }
+// POST /api/auth/register  { name, email, password, major?, verification_code?, verification_token? }
 router.post('/register', async (req, res) => {
-  const { name, email, password, major, verification_code } = req.body || {};
+  const { name, email, password, major, verification_code, verification_token } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
   if (!name || !cleanEmail || !password) return res.status(400).json({ error: 'name, email and password are required' });
   if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) return res.status(400).json({ error: 'Invalid email' });
@@ -125,7 +144,7 @@ router.post('/register', async (req, res) => {
         error: 'verification_code is required. Request a 6-digit verification code to your email first.',
       });
     }
-    if (!consumeOtp(cleanEmail, 'register', verification_code)) {
+    if (!consumeOtp(cleanEmail, 'register', verification_code, verification_token)) {
       return res.status(400).json({ error: 'Invalid or expired verification code' });
     }
     verified = 1;
@@ -180,7 +199,7 @@ router.post('/forgot-password', async (req, res) => {
     if (!cleanEmail || !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
       return res.status(400).json({ error: 'A valid email address is required' });
     }
-    const user = db.prepare('SELECT id, name, email, is_active FROM users WHERE email = ?').get(cleanEmail);
+    const user = db.prepare('SELECT id, name, email, password_hash, is_active FROM users WHERE email = ?').get(cleanEmail);
     if (!user || !user.is_active) {
       return res.status(404).json({ error: 'Active account with that email was not found' });
     }
@@ -192,7 +211,9 @@ router.post('/forgot-password', async (req, res) => {
       });
     }
 
-    const code = issueOtp(cleanEmail, 'reset_password');
+    const { code, verificationToken } = issueOtp(cleanEmail, 'reset_password', {
+      pv: user.password_hash.slice(0, 16),
+    });
     await sendEmail({
       to: user.email,
       subject: `SkillExchange — Password reset code: ${code}`,
@@ -205,15 +226,20 @@ router.post('/forgot-password', async (req, res) => {
       }),
     });
 
-    res.json({ ok: true, provider: status.provider, message: `Reset code sent to ${user.email}` });
+    res.json({
+      ok: true,
+      provider: status.provider,
+      verification_token: verificationToken,
+      message: `Reset code sent to ${user.email}`,
+    });
   } catch (err) {
     res.status(502).json({ error: `Failed to send reset email: ${err.message}` });
   }
 });
 
-// POST /api/auth/reset-password { email, verification_code, new_password }
+// POST /api/auth/reset-password { email, verification_code, verification_token?, new_password }
 router.post('/reset-password', async (req, res) => {
-  const { email, verification_code, new_password } = req.body || {};
+  const { email, verification_code, verification_token, new_password } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
   if (!cleanEmail || !verification_code || typeof new_password !== 'string') {
     return res.status(400).json({ error: 'email, verification_code, and new_password are required' });
@@ -221,11 +247,11 @@ router.post('/reset-password', async (req, res) => {
   if (new_password.length < 6) {
     return res.status(400).json({ error: 'New password must be at least 6 characters' });
   }
-  const user = db.prepare('SELECT id, name, email, is_active FROM users WHERE email = ?').get(cleanEmail);
+  const user = db.prepare('SELECT id, name, email, password_hash, is_active FROM users WHERE email = ?').get(cleanEmail);
   if (!user || !user.is_active) {
     return res.status(404).json({ error: 'Active account not found' });
   }
-  if (!consumeOtp(cleanEmail, 'reset_password', verification_code)) {
+  if (!consumeOtp(cleanEmail, 'reset_password', verification_code, verification_token, { pv: user.password_hash.slice(0, 16) })) {
     return res.status(400).json({ error: 'Invalid or expired reset code' });
   }
 
