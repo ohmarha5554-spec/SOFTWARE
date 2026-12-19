@@ -1,6 +1,8 @@
 const router = require('express').Router();
 const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { createNotification } = require('../lib/notify');
+
 router.use(requireAuth);
 
 function participantMatch(matchId, userId) {
@@ -27,7 +29,8 @@ router.get('/conversations', (req, res) => {
 // GET /api/messages/unread-count
 router.get('/unread-count', (req, res) => {
   const row = db.prepare(`SELECT COUNT(*) AS count FROM messages x JOIN match_requests m ON m.id=x.match_id
-    WHERE x.sender_id != ? AND x.read_at IS NULL AND (m.requester_id=? OR m.provider_id=?)`).get(req.user.id, req.user.id, req.user.id);
+    WHERE m.status = 'accepted' AND x.sender_id != ? AND x.read_at IS NULL AND (m.requester_id=? OR m.provider_id=?)`)
+    .get(req.user.id, req.user.id, req.user.id);
   res.json(row);
 });
 
@@ -48,7 +51,15 @@ router.post('/:matchId', (req, res) => {
   const body = req.body && req.body.body;
   if (typeof body !== 'string' || !body.trim()) return res.status(400).json({ error: 'Message body is required' });
   if (body.trim().length > 4000) return res.status(400).json({ error: 'Message must be 4000 characters or fewer' });
-  const info = db.prepare('INSERT INTO messages (match_id,sender_id,body) VALUES (?,?,?)').run(match.id, req.user.id, body.trim());
+  const trimmed = body.trim();
+  const info = db.prepare('INSERT INTO messages (match_id,sender_id,body) VALUES (?,?,?)').run(match.id, req.user.id, trimmed);
+  const partnerId = req.user.id === match.requester_id ? match.provider_id : match.requester_id;
+  createNotification(partnerId, {
+    type: 'message',
+    title: `New message from ${req.user.name}`,
+    body: trimmed.length > 100 ? `${trimmed.slice(0, 97)}...` : trimmed,
+    link_tab: 'messages',
+  });
   res.status(201).json(db.prepare(`SELECT x.id,x.match_id,x.sender_id,u.name AS sender_name,x.body,x.read_at,x.created_at
     FROM messages x JOIN users u ON u.id=x.sender_id WHERE x.id=?`).get(info.lastInsertRowid));
 });

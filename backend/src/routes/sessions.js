@@ -1,11 +1,15 @@
 const router = require('express').Router();
 const db = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { createNotification } = require('../lib/notify');
+
 router.use(requireAuth);
 
 const getSession = (id) => db.prepare(`
-  SELECT se.*, m.requester_id, m.provider_id, s.name AS skill
+  SELECT se.*, m.requester_id, m.provider_id, s.name AS skill,
+    ru.name AS requester_name, pu.name AS provider_name
   FROM sessions se JOIN match_requests m ON m.id = se.match_id JOIN skills s ON s.id = m.skill_id
+  JOIN users ru ON ru.id = m.requester_id JOIN users pu ON pu.id = m.provider_id
   WHERE se.id = ?`).get(id);
 const isParticipant = (se, uid) => se.requester_id === uid || se.provider_id === uid;
 
@@ -32,7 +36,15 @@ router.post('/', (req, res) => {
   if (clash) return res.status(409).json({ error: 'One of the students already has a session at that time' });
   const info = db.prepare('INSERT INTO sessions (match_id, scheduled_at, duration_minutes, location) VALUES (?,?,?,?)')
     .run(m.id, iso, duration, location || null);
-  res.status(201).json(getSession(info.lastInsertRowid));
+  const created = getSession(info.lastInsertRowid);
+  const partnerId = req.user.id === m.requester_id ? m.provider_id : m.requester_id;
+  createNotification(partnerId, {
+    type: 'session',
+    title: 'Session scheduled',
+    body: `${req.user.name} scheduled a ${created.skill} session${location ? ` (${location})` : ''}.`,
+    link_tab: 'sessions',
+  });
+  res.status(201).json(created);
 });
 
 // GET /api/sessions?status=
@@ -73,6 +85,29 @@ router.patch('/:id', (req, res) => {
   }
   db.prepare('UPDATE sessions SET status = COALESCE(?, status), scheduled_at = ?, duration_minutes = ?, location = COALESCE(?, location) WHERE id = ?')
     .run(status || null, iso, duration, location ?? null, se.id);
+  const partnerId = req.user.id === se.requester_id ? se.provider_id : se.requester_id;
+  if (status === 'completed') {
+    createNotification(partnerId, {
+      type: 'session',
+      title: 'Session completed',
+      body: `${req.user.name} marked your ${se.skill} session as completed. You can now leave a review.`,
+      link_tab: 'messages',
+    });
+  } else if (status === 'cancelled') {
+    createNotification(partnerId, {
+      type: 'session',
+      title: 'Session cancelled',
+      body: `${req.user.name} cancelled the scheduled ${se.skill} session.`,
+      link_tab: 'sessions',
+    });
+  } else if (scheduled_at) {
+    createNotification(partnerId, {
+      type: 'session',
+      title: 'Session rescheduled',
+      body: `${req.user.name} moved your ${se.skill} session to a new time.`,
+      link_tab: 'sessions',
+    });
+  }
   res.json(getSession(se.id));
 });
 

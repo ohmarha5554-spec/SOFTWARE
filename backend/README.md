@@ -18,12 +18,13 @@ Demo accounts (password `123456`): `admin@aiu.edu.eg`, `shahd@aiu.edu.eg`, `omar
 ## Project structure
 
 ```text
-src/app.js             Express app and route mounting
-src/db.js              SQLite schema (including moderation, messages, learning tables)
+src/app.js             Express app, route mounting, and production frontend static serving
+src/db.js              SQLite schema (users, skills, availability, saved_partners, matches, sessions, ratings, reports, messages, learning, notifications)
+src/lib/notify.js      Notification creation helper
 src/middleware/auth.js JWT authentication and role authorization
-src/routes/             auth, users, skills, matches, sessions, ratings, reports, messages, learning, admin
-src/seed.js             Demo accounts and skill catalog
-tests/smoke.test.js     End-to-end tests for main flows and added features
+src/routes/            auth, users, skills, availability, matches, sessions, ratings, reports, messages, learning, notifications, admin
+src/seed.js            Demo accounts, skills, availability, exchanges, sessions, chat, learning, reports & notifications
+tests/smoke.test.js    End-to-end tests for main flows and added features
 ```
 
 ## API overview
@@ -32,22 +33,27 @@ All protected endpoints require `Authorization: Bearer <token>`.
 
 | Method & path | Access | Purpose |
 |---|---|---|
-| GET `/`, `/api/health` | Public | API status and health check |
+| GET `/`, `/api/health` | Public | Serves built frontend (or JSON status) and API health check |
 | POST `/api/auth/register`, `/login` | Public | Register/login; returns token and user |
 | GET/PUT `/api/auth/me` | Signed-in user | View/update profile |
-| GET `/api/users?q=&skill_id=` | Signed-in user | Browse active students and their skills/ratings |
-| GET `/api/users/:id` | Signed-in user | View a student profile with offered/wanted skills and rating summary |
+| POST `/api/auth/change-password` | Signed-in user | Change account password |
+| GET `/api/users?q=&skill_id=` | Signed-in user | Browse active students and their skills/availability/ratings |
+| GET `/api/users/saved`, POST, DELETE `/:partnerId` | Signed-in user | Manage saved partner shortlist |
+| GET `/api/users/:id` | Signed-in user | View a student profile with offered/wanted skills, availability, and rating summary |
 | GET `/api/skills?q=&category=` | Public | Browse skill catalog |
 | POST/DELETE `/api/skills` | Admin | Manage skill catalog |
+| PATCH `/api/skills/categories/rename`, DELETE `/:category` | Admin | Rename or delete skill categories |
 | GET/POST/DELETE `/api/skills/mine` | Signed-in user | Manage offered/wanted skills |
-| GET `/api/matches/suggestions` | Signed-in user | Matching students (one result per student, with `matching_skill_items`) |
-| POST `/api/matches` | Signed-in user | Send exchange request |
-| GET `/api/matches?box=sent\|received\|all` | Signed-in user | List requests |
-| PATCH `/api/matches/:id` | Participants | Accept/reject/cancel requests |
+| GET/POST/PATCH/DELETE `/api/availability` | Signed-in user | Manage weekly recurring availability slots |
+| GET `/api/matches/suggestions` | Signed-in user | Matching students (one result per student, with `matching_skill_items`, `match_score`, `availability`) |
+| POST `/api/matches` | Signed-in user | Send exchange request (with optional `terms` and `target_sessions`) |
+| GET `/api/matches?box=sent\|received\|all` | Signed-in user | List requests with session counts |
+| PATCH `/api/matches/:id`, `/:id/terms` | Participants | Accept/reject/cancel requests or update agreement terms |
 | POST `/api/sessions` | Participants | Schedule a session for an accepted match; prevents overlapping bookings |
 | GET/PATCH `/api/sessions` | Participants | List, reschedule, complete, or cancel sessions |
 | POST `/api/ratings` | Session participant | Rate partner after a completed session |
-| GET `/api/ratings/user/:id` | Signed-in user | View rating average and reviews (includes `id` and `rater_id`) |
+| PATCH `/api/ratings/:id/reply` | Reviewed student | Reply to a received review |
+| GET `/api/ratings/user/:id` | Signed-in user | View rating average and reviews (includes `id`, `rater_id`, `reply`) |
 | POST `/api/reports` | Student | Report a student account or review; a reason is mandatory |
 | GET `/api/reports/mine` | Student | View reports submitted by the current student |
 | GET `/api/admin/reports?status=` | Admin | Review submitted reports |
@@ -60,6 +66,7 @@ All protected endpoints require `Authorization: Bearer <token>`.
 | PATCH/DELETE `/api/learning/goals/:id` | Match participants | Update goal title/description/status/notes or delete goal |
 | POST `/api/learning/:matchId/resources` | Match participants | Share an HTTP(S) learning resource |
 | DELETE `/api/learning/resources/:id` | Match participants | Delete a shared learning resource |
+| GET `/api/notifications`, PATCH `/read-all`, `/:id/read` | Signed-in user | List notifications and mark read |
 | GET `/api/admin/stats`, `/users`, `/reports` | Admin | Dashboard, users, and moderation queue |
 | PATCH `/api/admin/users/:id` | Admin | Enable/disable a student account |
 
@@ -82,8 +89,8 @@ Messaging is available only between the two participants of an accepted exchange
 
 ## Integration notes
 
-- Frontend: use the returned token in the Authorization header. Display student/admin views based on `user.role`.
-- Database: tables are created automatically when the API starts; existing SQLite databases gain the new tables without deleting existing records.
+- Frontend: built in `../frontend` using React + Vite and served automatically from `frontend/dist` when built (`npm run build` at repo root).
+- Database: tables are created automatically when the API starts; existing SQLite databases gain the new tables and columns without deleting existing records.
 - Deployment: configure `PORT`, `JWT_SECRET`, `DB_FILE`, and `CORS_ORIGIN`. Use a persistent disk/database in deployment; ephemeral hosts may erase local SQLite files on restart.
 
 ## Important implementation notes
@@ -91,4 +98,3 @@ Messaging is available only between the two participants of an accepted exchange
 - `JWT_SECRET` is mandatory and must contain at least 24 characters; the insecure development fallback was removed.
 - Session collision detection checks interval overlap, not just identical start timestamps. Duration must be 15–480 minutes.
 - Match suggestions are grouped so a student appears once, with all matching skills listed.
-- This is a backend API: the frontend still needs to call these endpoints and present the corresponding screens.
